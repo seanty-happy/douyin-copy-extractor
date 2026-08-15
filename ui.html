@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>抖音文案提取</title>
+  <style>
+    :root {
+      --bg: #f4f1ea;
+      --ink: #1c1917;
+      --muted: #78716c;
+      --card: #fffdf8;
+      --line: #e7e0d4;
+      --accent: #c2410c;
+      --accent-hover: #9a3412;
+      --ok: #166534;
+      --bad: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+      background:
+        radial-gradient(1200px 400px at 10% -10%, #fde68a55, transparent 60%),
+        var(--bg);
+      color: var(--ink);
+    }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 32px 20px 48px; }
+    header h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.03em; }
+    header p { margin: 0 0 24px; color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 16px;
+      box-shadow: 0 8px 30px rgba(28, 25, 23, 0.04);
+    }
+    label.block { display: block; font-weight: 600; margin-bottom: 8px; }
+    textarea, input[type="password"] {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font: inherit;
+      background: #fff;
+      outline: none;
+    }
+    textarea { min-height: 110px; resize: vertical; }
+    textarea:focus, input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px #fdba7422; }
+    .row { display: flex; flex-wrap: wrap; gap: 14px 20px; margin: 14px 0; }
+    .check { display: flex; align-items: center; gap: 8px; color: #44403c; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    button {
+      border: 0;
+      border-radius: 999px;
+      padding: 10px 18px;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: white; }
+    button.primary:hover { background: var(--accent-hover); }
+    button.primary:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.ghost { background: #f5f0e8; color: var(--ink); }
+    .status { min-height: 22px; color: var(--muted); font-size: 14px; margin-top: 10px; }
+    .status.bad { color: var(--bad); }
+    .status.ok { color: var(--ok); }
+    .meta { color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .result h2 { font-size: 15px; margin: 0 0 8px; }
+    .result pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: #faf7f1;
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin: 0;
+      font: 15px/1.7 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    }
+    .hidden { display: none; }
+    .key-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
+    @media (max-width: 640px) { .key-row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>抖音文案提取</h1>
+      <p>粘贴分享文案或短链，提取发布文案，并用百炼转写口播。</p>
+    </header>
+
+    <section class="card">
+      <label class="block" for="share">分享内容</label>
+      <textarea id="share" placeholder="8.28 复制打开抖音，看看【...】 https://v.douyin.com/xxxxxx/"></textarea>
+      <div class="row">
+        <label class="check"><input id="asr" type="checkbox" checked /> 转写口播</label>
+        <label class="check"><input id="polish" type="checkbox" checked /> 整理文案</label>
+        <label class="check"><input id="keep" type="checkbox" /> 保留视频文件</label>
+      </div>
+      <label class="block" for="apikey">百炼 API Key（已保存在本地 .env，可不填）</label>
+      <div class="key-row">
+        <input id="apikey" type="password" placeholder="未改 Key 就留空" autocomplete="off" />
+        <button class="ghost" type="button" id="saveKey">保存 Key</button>
+      </div>
+      <div class="actions" style="margin-top:16px">
+        <button class="primary" id="run" type="button">开始提取</button>
+        <button class="ghost" id="paste" type="button">从剪贴板粘贴</button>
+        <button class="ghost" id="copy" type="button">复制结果</button>
+        <button class="ghost" id="save" type="button">保存 Markdown</button>
+      </div>
+      <div class="status" id="status">准备就绪</div>
+    </section>
+
+    <section class="card hidden" id="infoCard">
+      <div class="meta" id="info"></div>
+    </section>
+    <section class="card hidden result" id="captionCard">
+      <h2>发布文案</h2>
+      <pre id="caption"></pre>
+    </section>
+    <section class="card hidden result" id="polishedCard">
+      <h2>整理文案</h2>
+      <pre id="polished"></pre>
+    </section>
+    <section class="card hidden result" id="transcriptCard">
+      <h2>口播转写</h2>
+      <pre id="transcript"></pre>
+    </section>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let lastMarkdown = "";
+
+    async function refreshStatus() {
+      const res = await fetch("/api/status");
+      const data = await res.json();
+      $("status").className = "status";
+      $("status").textContent = data.has_api_key
+        ? "已读取本地 API Key，可以直接提取。"
+        : "还没有 API Key。只提取发布文案可以不填；转写口播需要填 Key。";
+    }
+
+    function show(id, text) {
+      const card = $(id + "Card");
+      const box = $(id);
+      if (!text) { card.classList.add("hidden"); return; }
+      box.textContent = text;
+      card.classList.remove("hidden");
+    }
+
+    $("paste").onclick = async () => {
+      const text = await navigator.clipboard.readText();
+      $("share").value = text.trim();
+    };
+
+    $("saveKey").onclick = async () => {
+      const key = $("apikey").value.trim();
+      if (!key) { $("status").className = "status bad"; $("status").textContent = "请先输入 API Key。"; return; }
+      const res = await fetch("/api/key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ api_key: key }),
+      });
+      const data = await res.json();
+      $("status").className = data.ok ? "status ok" : "status bad";
+      $("status").textContent = data.message || (data.ok ? "已保存" : "保存失败");
+      if (data.ok) $("apikey").value = "";
+    };
+
+    $("copy").onclick = async () => {
+      if (!lastMarkdown) return;
+      await navigator.clipboard.writeText(lastMarkdown);
+      $("status").className = "status ok";
+      $("status").textContent = "已复制到剪贴板。";
+    };
+
+    $("save").onclick = async () => {
+      if (!lastMarkdown) return;
+      const res = await fetch("/api/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown: lastMarkdown }),
+      });
+      const data = await res.json();
+      $("status").className = data.ok ? "status ok" : "status bad";
+      $("status").textContent = data.message || "保存完成";
+    };
+
+    $("run").onclick = async () => {
+      const text = $("share").value.trim();
+      if (!text) { $("status").className = "status bad"; $("status").textContent = "请先粘贴抖音分享文案或短链。"; return; }
+      $("run").disabled = true;
+      $("status").className = "status";
+      $("status").textContent = "正在提取，视频较长时可能要一两分钟…";
+      try {
+        const res = await fetch("/api/extract", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            transcribe: $("asr").checked,
+            polish: $("polish").checked,
+            keep_media: $("keep").checked,
+            api_key: $("apikey").value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.message || "提取失败");
+        lastMarkdown = data.markdown || "";
+        const v = data.video || {};
+        $("info").textContent = `作者 ${v.author || "未知"}  ·  时长 ${data.duration || "未知"}  ·  ID ${v.aweme_id || "-"}`;
+        $("infoCard").classList.remove("hidden");
+        show("caption", data.caption);
+        show("polished", data.polished);
+        show("transcript", data.transcript);
+        $("status").className = "status ok";
+        $("status").textContent = "提取完成。";
+      } catch (err) {
+        $("status").className = "status bad";
+        $("status").textContent = err.message || String(err);
+      } finally {
+        $("run").disabled = false;
+      }
+    };
+
+    refreshStatus();
+  </script>
+</body>
+</html>
